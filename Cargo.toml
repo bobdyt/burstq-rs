@@ -11,6 +11,7 @@ name = "burstq"
 path = "src/main.rs"
 
 [dependencies]
+chrono = { version = "0.4.45", features = ["serde"] }
 color-eyre = "0.6.5"
 crossterm = "0.29.0"
 directories = "6.0.0"
