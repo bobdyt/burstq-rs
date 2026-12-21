@@ -20,8 +20,6 @@ pub enum WorkItemState {
     Ready,
     Completed,
     Error,
-    Focus,
-    Paused,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -43,12 +41,12 @@ impl WorkItemEvent {
         Self::spawn(WorkItemEventType::Completed)
     }
 
-    fn focus() -> WorkItemEvent {
-        Self::state_update(WorkItemState::Focus)
+    fn focus_started() -> WorkItemEvent {
+        Self::spawn(WorkItemEventType::FocusStarted)
     }
 
-    fn pause() -> WorkItemEvent {
-        Self::state_update(WorkItemState::Paused)
+    fn focus_stopped() -> WorkItemEvent {
+        Self::spawn(WorkItemEventType::FocusStopped)
     }
 
     fn state_update(new_state: WorkItemState) -> WorkItemEvent {
@@ -61,6 +59,8 @@ pub enum WorkItemEventType {
     Created,
     Completed,
     StateUpdate(WorkItemState),
+    FocusStarted,
+    FocusStopped,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -355,13 +355,15 @@ impl Model {
             StateChanges::UpdateBurstQueue => {
                 self.reflect_bq();
             }
-            StateChanges::Focus(wid) => {
-                let mut wq = self.wq.borrow_mut();
-                wq.iter_mut().for_each(|wi| {
-                    if wi.wid == wid {
-                        wi.hist.push(WorkItemEvent::focus())
-                    }
-                });
+            StateChanges::FocusStarted(wid) => {
+                {
+                    let mut wq = self.wq.borrow_mut();
+                    wq.iter_mut().for_each(|wi| {
+                        if wi.wid == wid {
+                            wi.hist.push(WorkItemEvent::focus_started())
+                        }
+                    });
+                }
                 let item = self.get_work_item_by_wid(wid.clone());
                 self.ui.goto_page(Pages::Focus(FocusPageState {
                     field: FocusPageFields::Brief,
@@ -376,17 +378,11 @@ impl Model {
                     ),
                 }));
             }
-            StateChanges::Pause(wid) => {
+            StateChanges::FocusStopped(wid) => {
                 let mut wq = self.wq.borrow_mut();
                 wq.iter_mut().for_each(|wi| {
                     if wi.wid == wid {
-                        wi.hist.push(WorkItemEvent::pause())
-                    }
-                });
-                let mut wq = self.wq.borrow_mut();
-                wq.iter_mut().for_each(|wi| {
-                    if wi.wid == wid {
-                        wi.state = WorkItemState::Paused;
+                        wi.hist.push(WorkItemEvent::focus_stopped())
                     }
                 });
             }
@@ -438,8 +434,8 @@ pub enum StateChanges {
     GoBack,
     EnterBurstMode,
     UpdateBurstQueue,
-    Focus(String),
-    Pause(String),
+    FocusStarted(String),
+    FocusStopped(String),
 }
 
 #[derive(Debug, Clone)]
@@ -823,7 +819,7 @@ impl BurstPageState {
     fn yield_focus_item(&self) -> Option<Vec<StateChanges>> {
         match self.get_selected_item() {
             Some(wi) => {
-                return Some(vec![StateChanges::Focus(wi.wid.clone())]);
+                return Some(vec![StateChanges::FocusStarted(wi.wid.clone())]);
             }
             None => return None,
         }
@@ -919,7 +915,7 @@ impl FocusPageState {
                 }
                 KeyCode::Char('n') => None,
                 KeyCode::Esc => Some(vec![
-                    StateChanges::Pause(self.wid.clone()),
+                    StateChanges::FocusStopped(self.wid.clone()),
                     StateChanges::GoBack,
                 ]),
                 _ => None,
