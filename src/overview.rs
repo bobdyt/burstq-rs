@@ -53,7 +53,11 @@ pub fn render_overview(
         let lines =
             wi.brief.split("\n").map(String::from).collect::<Vec<String>>();
         let head = lines[0].clone();
-        bq_rows.push(Row::new([wi.wid.clone(), head, wi.tags.clone()]));
+        let order = match wi.order {
+            Some(n) => format!("{:?}", n),
+            None => "".to_string(),
+        };
+        bq_rows.push(Row::new([wi.wid.clone(), head, wi.tags.clone(), order]));
     });
 
     let mut verticals = Vec::new();
@@ -117,7 +121,7 @@ pub fn render_overview(
     if state.preview_bq {
         let mut bq_table_state = TableState::default();
 
-        let bq_header = Row::new(["ID", "Task", "Tags"])
+        let bq_header = Row::new(["ID", "Task", "Tags", "Order"])
             .style(Style::new().bold())
             .bottom_margin(1);
 
@@ -125,6 +129,7 @@ pub fn render_overview(
             Constraint::Percentage(10),
             Constraint::Percentage(30),
             Constraint::Percentage(10),
+            Constraint::Fill(1),
         ];
 
         let bq_table = Table::new(bq_rows, bq_widths)

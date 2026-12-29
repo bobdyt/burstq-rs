@@ -11,13 +11,14 @@ use crate::random::guid;
 use crate::storage::load_work_queue;
 use crate::storage::save_work_queue;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub enum WorkItemState {
     Edit,
     Hold,
     Ready,
+    Not,
     Completed,
     Error,
 }
@@ -157,6 +158,7 @@ pub type BurstQueue = Vec<BurstItem>;
 
 pub enum Schedulers {
     FIFO,
+    CFS,
 }
 
 pub struct Scheduler {
@@ -165,7 +167,7 @@ pub struct Scheduler {
 
 impl Scheduler {
     pub fn default() -> Scheduler {
-        return Scheduler { kind: Schedulers::FIFO };
+        return Scheduler { kind: Schedulers::CFS };
     }
 
     pub fn get_sorted_bq(wq: &WorkQueue) -> Vec<WorkItem> {
@@ -173,37 +175,93 @@ impl Scheduler {
         bq.sort_by_key(|wi| wi.order);
         let filtered = bq
             .into_iter()
-            .filter(|wi| wi.state != WorkItemState::Hold)
+            .filter(|wi| wi.state != WorkItemState::Not)
             .collect::<Vec<_>>();
         return filtered;
     }
 
     pub fn update_ordering(&self, wq: &WorkQueue) {
-        let q = wq.borrow_mut();
+        let mut items = wq.borrow_mut();
         let ordering = match self.kind {
-            Schedulers::FIFO => Self::fifo(q.clone()),
+            Schedulers::FIFO => Self::fifo(items.clone()),
+            Schedulers::CFS => Self::cfs(items.clone()),
         };
-        ordering.into_iter().enumerate().for_each(|(i, wid)| {
-            q.clone().into_iter().for_each(|mut wi| {
+        ordering.into_iter().for_each(|(wid, order)| {
+            items.iter_mut().for_each(|mut wi| {
                 if wi.wid == wid {
-                    wi.order = Some(i as u32)
+                    wi.order = Some(order)
                 }
             });
         });
     }
 
-    fn get_ready_items(items: Vec<WorkItem>) -> Vec<WorkItem> {
+    fn get_next_ready(wq: &WorkQueue) -> Option<String> {
+        let wq = wq.borrow_mut();
+        let mut wid = None;
+        wq.clone().into_iter().for_each(|wi| {
+            if wi.state == WorkItemState::Ready && wid.is_none() {
+                wid = Some(wi.wid)
+            }
+        });
+        return wid;
+    }
+
+    fn get_items_by_states(
+        items: Vec<WorkItem>,
+        states: Vec<WorkItemState>,
+    ) -> Vec<WorkItem> {
         let wis = items
             .clone()
             .into_iter()
-            .filter(|wi| wi.state == WorkItemState::Ready)
+            .filter(|wi| states.contains(&wi.state))
             .collect::<Vec<_>>();
         return wis;
     }
 
-    fn fifo(items: Vec<WorkItem>) -> Vec<String> {
-        let ready = Self::get_ready_items(items);
-        let mut bq = ready
+    fn cfs(items: Vec<WorkItem>) -> Vec<(String, u32)> {
+        let ready = Self::get_items_by_states(
+            items,
+            vec![WorkItemState::Ready, WorkItemState::Hold],
+        );
+        let mut ordering = ready
+            .into_iter()
+            .map(|wi| {
+                let mut acc = TimeDelta::seconds(0);
+                let mut focus_start = None;
+                wi.hist.into_iter().for_each(|e| match e.kind {
+                    WorkItemEventType::FocusStarted => {
+                        if focus_start.is_none() {
+                            focus_start = Some(e.time)
+                        }
+                    }
+                    WorkItemEventType::FocusStopped => {
+                        let mut acc_updated = false;
+                        if let Some(t0) = focus_start {
+                            acc += e.time - t0;
+                            acc_updated = true;
+                        }
+                        if acc_updated {
+                            focus_start = None;
+                        }
+                    }
+                    _ => (),
+                });
+                if wi.state == WorkItemState::Hold {
+                    acc = TimeDelta::MAX;
+                }
+                (wi.wid, acc.as_seconds_f32() as u32)
+            })
+            .collect::<Vec<_>>();
+        ordering.sort_by(|a, b| a.1.cmp(&b.1));
+        return ordering;
+    }
+
+    fn fifo(items: Vec<WorkItem>) -> Vec<(String, u32)> {
+        let ready = Self::get_items_by_states(
+            items,
+            vec![WorkItemState::Ready, WorkItemState::Hold],
+        );
+        let mut ordering = ready
             .into_iter()
             .map(|wi| {
                 let creation_times = wi
@@ -217,11 +275,10 @@ impl Scheduler {
                     .try_into()
                     .expect("Failed to convert timestamp");
                 (wi.wid, creation_time)
-                //BurstItem { wid: wi.wid, order: creation_time }
             })
             .collect::<Vec<_>>();
-        bq.sort_by(|a, b| a.1.cmp(&b.1));
-        return bq.into_iter().map(|o| o.0).collect::<Vec<_>>();
+        ordering.sort_by(|a, b| a.1.cmp(&b.1));
+        return ordering;
     }
 }
 
@@ -286,16 +343,15 @@ impl Model {
                     if wi.wid == *id {
                         match wi.state {
                             WorkItemState::Ready => {
-                                wi.state = WorkItemState::Hold
+                                wi.state = WorkItemState::Not
                             }
-                            WorkItemState::Hold => {
+                            WorkItemState::Not => {
                                 wi.state = WorkItemState::Ready
                             }
                             _ => (),
                         }
                     }
                 });
-                new_events.push(StateChanges::UpdateBurstQueue);
             }
             StateChanges::NewWorkItem(tags) => {
                 let id = guid();
@@ -308,7 +364,6 @@ impl Model {
                     order: None,
                 };
                 self.wq.borrow_mut().push(new_item.clone());
-                new_events.push(StateChanges::UpdateBurstQueue);
                 new_events.push(StateChanges::EditWorkItem(new_item));
             }
             StateChanges::EditWorkItem(wi) => {
@@ -327,23 +382,19 @@ impl Model {
                 }));
             }
             StateChanges::UpdateWorkItem(new_wi) => {
-                {
-                    let mut wq = self.wq.borrow_mut();
-                    wq.iter_mut().for_each(|wi| {
-                        if wi.wid == new_wi.wid {
-                            wi.brief = new_wi.brief.clone();
-                            wi.state = new_wi.state.clone();
-                            wi.tags = new_wi.tags.clone();
-                        }
-                    });
-                }
-                new_events.push(StateChanges::UpdateBurstQueue);
+                let mut wq = self.wq.borrow_mut();
+                wq.iter_mut().for_each(|wi| {
+                    if wi.wid == new_wi.wid {
+                        wi.brief = new_wi.brief.clone();
+                        wi.state = new_wi.state.clone();
+                        wi.tags = new_wi.tags.clone();
+                    }
+                });
+                new_events.push(StateChanges::UpdateBQ);
                 new_events.push(StateChanges::Save);
             }
             StateChanges::DeleteWorkItem(wid) => {
                 self.wq.borrow_mut().retain(|wi| wi.wid != wid);
-                new_events.push(StateChanges::UpdateBurstQueue);
-                new_events.push(StateChanges::Save);
             }
             StateChanges::EnterBurstMode => {
                 self.ui.goto_page(Pages::Burst(BurstPageState {
@@ -352,7 +403,7 @@ impl Model {
                     brief: TextArea::new(vec![]),
                 }));
             }
-            StateChanges::UpdateBurstQueue => {
+            StateChanges::UpdateBQ => {
                 self.reflect_bq();
             }
             StateChanges::FocusStarted(wid) => {
@@ -367,7 +418,7 @@ impl Model {
                 let item = self.get_work_item_by_wid(wid.clone());
                 self.ui.goto_page(Pages::Focus(FocusPageState {
                     field: FocusPageFields::Brief,
-                    mode: UserMode::Typing,
+                    mode: UserMode::Navigating,
                     wid: item.wid.clone(),
                     state: item.state.clone(),
                     brief: TextArea::new(
@@ -378,13 +429,42 @@ impl Model {
                     ),
                 }));
             }
+            StateChanges::FlipReadyHold(wid) => {
+                let mut wq = self.wq.borrow_mut();
+                wq.iter_mut().for_each(|wi| {
+                    if wi.wid == wid {
+                        match wi.state {
+                            WorkItemState::Ready => {
+                                wi.state = WorkItemState::Hold
+                            }
+                            WorkItemState::Hold => {
+                                wi.state = WorkItemState::Ready
+                            }
+                            _ => (),
+                        }
+                    }
+                });
+            }
+            StateChanges::FlipAllHoldReady => {
+                let mut wq = self.wq.borrow_mut();
+                wq.iter_mut().for_each(|wi| match wi.state {
+                    WorkItemState::Hold => wi.state = WorkItemState::Ready,
+                    _ => (),
+                });
+            }
             StateChanges::FocusStopped(wid) => {
                 let mut wq = self.wq.borrow_mut();
                 wq.iter_mut().for_each(|wi| {
                     if wi.wid == wid {
-                        wi.hist.push(WorkItemEvent::focus_stopped())
+                        wi.hist.push(WorkItemEvent::focus_stopped());
                     }
                 });
+            }
+            StateChanges::FocusNext => {
+                let next = Scheduler::get_next_ready(&self.wq);
+                if let Some(wid) = next {
+                    new_events.push(StateChanges::FocusStarted(wid));
+                }
             }
         });
         if new_events.len() == 0 {
@@ -433,9 +513,12 @@ pub enum StateChanges {
     Save,
     GoBack,
     EnterBurstMode,
-    UpdateBurstQueue,
+    UpdateBQ,
     FocusStarted(String),
     FocusStopped(String),
+    FocusNext,
+    FlipReadyHold(String),
+    FlipAllHoldReady,
 }
 
 #[derive(Debug, Clone)]
@@ -615,9 +698,11 @@ impl OverviewPageState {
     fn yield_flip_burst_or_pending(&self) -> Option<Vec<StateChanges>> {
         match self.get_selected_item() {
             Some(wi) => {
-                return Some(vec![StateChanges::FlipWorkItemStateReadyOrHold(
-                    wi.wid.clone(),
-                )]);
+                return Some(vec![
+                    StateChanges::FlipWorkItemStateReadyOrHold(wi.wid.clone()),
+                    StateChanges::UpdateBQ,
+                    StateChanges::Save,
+                ]);
             }
             None => return None,
         }
@@ -644,9 +729,11 @@ impl OverviewPageState {
     fn yield_delete_item(&self) -> Option<Vec<StateChanges>> {
         match self.get_selected_item() {
             Some(wi) => {
-                return Some(vec![StateChanges::DeleteWorkItem(
-                    wi.wid.clone(),
-                )]);
+                return Some(vec![
+                    StateChanges::DeleteWorkItem(wi.wid.clone()),
+                    StateChanges::UpdateBQ,
+                    StateChanges::Save,
+                ]);
             }
             None => return None,
         }
@@ -768,9 +855,14 @@ impl BurstPageState {
             //KeyCode::Char('x') => self.yield_flip_burst_or_pending(),
             KeyCode::Char('e') => self.yield_edit_item(),
             KeyCode::Char('n') => self.yield_new_item(),
-            KeyCode::Char('f') => self.yield_focus_item(),
+            KeyCode::Char('r') => self.yield_flip_all_hold_ready(),
+            KeyCode::Enter => self.yield_focus_item(),
             //KeyCode::Char('d') => self.yield_delete_item(),
-            KeyCode::Esc => Some(vec![StateChanges::GoBack]),
+            KeyCode::Esc => Some(vec![
+                StateChanges::FlipAllHoldReady,
+                StateChanges::GoBack,
+                StateChanges::Save,
+            ]),
             _ => None,
         }
     }
@@ -832,6 +924,10 @@ impl BurstPageState {
             }
             None => return None,
         }
+    }
+
+    fn yield_flip_all_hold_ready(&self) -> Option<Vec<StateChanges>> {
+        Some(vec![StateChanges::FlipAllHoldReady, StateChanges::Save])
     }
 
     fn yield_new_item(&self) -> Option<Vec<StateChanges>> {
@@ -913,10 +1009,20 @@ impl FocusPageState {
                     self.mode = UserMode::Typing;
                     None
                 }
-                KeyCode::Char('n') => None,
+                KeyCode::Enter => Some(vec![
+                    StateChanges::FocusStopped(self.wid.clone()),
+                    StateChanges::FlipReadyHold(self.wid.clone()),
+                    StateChanges::GoBack,
+                    StateChanges::UpdateBQ,
+                    StateChanges::FocusNext,
+                    StateChanges::Save,
+                ]),
                 KeyCode::Esc => Some(vec![
                     StateChanges::FocusStopped(self.wid.clone()),
+                    StateChanges::FlipReadyHold(self.wid.clone()),
                     StateChanges::GoBack,
+                    StateChanges::UpdateBQ,
+                    StateChanges::Save,
                 ]),
                 _ => None,
             },
