@@ -852,7 +852,7 @@ impl BurstPageState {
         match key.code {
             KeyCode::Char('j') => self.move_selection_down(),
             KeyCode::Char('k') => self.move_selection_up(),
-            //KeyCode::Char('x') => self.yield_flip_burst_or_pending(),
+            KeyCode::Char('s') => self.yield_flip_hold_or_ready(),
             KeyCode::Char('e') => self.yield_edit_item(),
             KeyCode::Char('n') => self.yield_new_item(),
             KeyCode::Char('r') => self.yield_flip_all_hold_ready(),
@@ -860,6 +860,7 @@ impl BurstPageState {
             //KeyCode::Char('d') => self.yield_delete_item(),
             KeyCode::Esc => Some(vec![
                 StateChanges::FlipAllHoldReady,
+                StateChanges::UpdateBQ,
                 StateChanges::GoBack,
                 StateChanges::Save,
             ]),
@@ -897,12 +898,14 @@ impl BurstPageState {
         None
     }
 
-    fn yield_flip_burst_or_pending(&self) -> Option<Vec<StateChanges>> {
+    fn yield_flip_hold_or_ready(&self) -> Option<Vec<StateChanges>> {
         match self.get_selected_item() {
             Some(wi) => {
-                return Some(vec![StateChanges::FlipWorkItemStateReadyOrHold(
-                    wi.wid.clone(),
-                )]);
+                return Some(vec![
+                    StateChanges::FlipReadyHold(wi.wid.clone()),
+                    StateChanges::UpdateBQ,
+                    StateChanges::Save,
+                ]);
             }
             None => return None,
         }

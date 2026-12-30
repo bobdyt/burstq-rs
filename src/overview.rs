@@ -128,8 +128,8 @@ pub fn render_overview(
         let bq_widths = [
             Constraint::Percentage(10),
             Constraint::Percentage(30),
+            Constraint::Percentage(50),
             Constraint::Percentage(10),
-            Constraint::Fill(1),
         ];
 
         let bq_table = Table::new(bq_rows, bq_widths)
