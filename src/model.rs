@@ -38,9 +38,11 @@ impl WorkItemEvent {
         Self::spawn(WorkItemEventType::Created)
     }
 
+    /* TODO: use for completing items
     fn completed() -> WorkItemEvent {
         Self::spawn(WorkItemEventType::Completed)
     }
+    */
 
     fn focus_started() -> WorkItemEvent {
         Self::spawn(WorkItemEventType::FocusStarted)
@@ -49,17 +51,12 @@ impl WorkItemEvent {
     fn focus_stopped() -> WorkItemEvent {
         Self::spawn(WorkItemEventType::FocusStopped)
     }
-
-    fn state_update(new_state: WorkItemState) -> WorkItemEvent {
-        Self::spawn(WorkItemEventType::StateUpdate(new_state))
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub enum WorkItemEventType {
     Created,
-    Completed,
-    StateUpdate(WorkItemState),
+    //Completed,
     FocusStarted,
     FocusStopped,
 }
@@ -115,49 +112,14 @@ impl WorkItem {
     fn brief_lines(&self) -> Vec<String> {
         return self.brief.split("\n").map(String::from).collect();
     }
-
-    fn loremipsum() -> WorkQueue {
-        Rc::new(RefCell::new(vec![
-            WorkItem {
-                wid: "A0-3E-CC".to_string(),
-                state: WorkItemState::Ready,
-                brief: "".to_string(),
-                tags: "demo,burst".to_string(),
-                hist: Vec::new(),
-                order: None,
-            },
-            WorkItem {
-                wid: "3B-DD-1E".to_string(),
-                state: WorkItemState::Ready,
-                brief: "".to_string(),
-                tags: "demo".to_string(),
-                hist: Vec::new(),
-                order: None,
-            },
-        ]))
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct BurstItem {
-    // Work item id
-    pub wid: String,
-
-    // Queue Order
-    pub order: u32,
-}
-
-impl BurstItem {
-    fn not_found() -> BurstItem {
-        return BurstItem { wid: "NOT FOUND".to_string(), order: 0 };
-    }
 }
 
 pub type WorkQueue = Rc<RefCell<Vec<WorkItem>>>;
-pub type BurstQueue = Vec<BurstItem>;
 
 pub enum Schedulers {
-    FIFO,
+    /* TODO: Use when schedule switching is implemented
+     * FIFO,
+     */
     CFS,
 }
 
@@ -183,11 +145,13 @@ impl Scheduler {
     pub fn update_ordering(&self, wq: &WorkQueue) {
         let mut items = wq.borrow_mut();
         let ordering = match self.kind {
-            Schedulers::FIFO => Self::fifo(items.clone()),
+            /* TODO: impl schedule switching
+             * Schedulers::FIFO => Self::fifo(items.clone()),
+             */
             Schedulers::CFS => Self::cfs(items.clone()),
         };
         ordering.into_iter().for_each(|(wid, order)| {
-            items.iter_mut().for_each(|mut wi| {
+            items.iter_mut().for_each(|wi| {
                 if wi.wid == wid {
                     wi.order = Some(order)
                 }
@@ -255,7 +219,7 @@ impl Scheduler {
         ordering.sort_by(|a, b| a.1.cmp(&b.1));
         return ordering;
     }
-
+    /* TODO: Use for schedule switching
     fn fifo(items: Vec<WorkItem>) -> Vec<(String, u32)> {
         let ready = Self::get_items_by_states(
             items,
@@ -280,15 +244,10 @@ impl Scheduler {
         ordering.sort_by(|a, b| a.1.cmp(&b.1));
         return ordering;
     }
+    */
 }
 
 pub struct Model {
-    // Project
-    pub pr: String,
-
-    // Burst queue
-    pub bq: BurstQueue,
-
     // Work queue
     pub wq: WorkQueue,
 
@@ -302,8 +261,6 @@ pub struct Model {
 impl Model {
     pub fn init() -> Model {
         let mut m = Model {
-            pr: "Super Project".to_string(),
-            bq: Vec::new(),
             wq: Rc::new(RefCell::new(Vec::new())),
             ui: UIState { terminate: false, history: Vec::new() },
             scheduler: Scheduler::default(),
@@ -314,8 +271,6 @@ impl Model {
             wq_table_idx: Some(0),
             show_brief: false,
             preview_bq: true,
-            bq: m.bq.clone(),
-            preview_brief: TextArea::new(vec!["".to_string()]),
             show_tag_nav: false,
             tag_nav_idx: 0,
         }));
@@ -332,7 +287,7 @@ impl Model {
                 self.ui.go_back();
             }
             StateChanges::Save => {
-                self.save();
+                let _ = self.save();
             }
             StateChanges::Terminate => {
                 self.ui.terminate();
@@ -581,8 +536,6 @@ pub struct OverviewPageState {
     pub wq: WorkQueue,
     pub show_brief: bool,
     pub preview_bq: bool,
-    pub bq: BurstQueue,
-    pub preview_brief: TextArea<'static>,
     pub show_tag_nav: bool,
     pub tag_nav_idx: usize,
 }
@@ -935,17 +888,6 @@ impl BurstPageState {
 
     fn yield_new_item(&self) -> Option<Vec<StateChanges>> {
         Some(vec![StateChanges::NewWorkItem("".to_string())])
-    }
-
-    fn yield_delete_item(&self) -> Option<Vec<StateChanges>> {
-        match self.get_selected_item() {
-            Some(wi) => {
-                return Some(vec![StateChanges::DeleteWorkItem(
-                    wi.wid.clone(),
-                )]);
-            }
-            None => return None,
-        }
     }
 
     fn get_selected_item(&self) -> Option<WorkItem> {

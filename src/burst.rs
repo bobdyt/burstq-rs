@@ -13,7 +13,7 @@ use ratatui::widgets::Borders;
 use ratatui::widgets::Padding;
 use ratatui::widgets::{Row, Table, TableState};
 
-use crate::model::{BurstPageState, Scheduler, WorkItem};
+use crate::model::{BurstPageState, Scheduler};
 
 pub fn render_burst_page(
     frame: &mut Frame,
@@ -75,15 +75,4 @@ pub fn render_burst_page(
         Block::bordered().title(" Brief ").padding(Padding::horizontal(1)),
     );
     frame.render_widget(&state.brief, wi_area);
-}
-
-pub fn get_work_item_by_wid(wq: &Vec<WorkItem>, wid: String) -> WorkItem {
-    let matches_on_id =
-        wq.iter().filter(|wi| wi.wid == wid).collect::<Vec<_>>();
-
-    let item: WorkItem = match matches_on_id.first() {
-        Some(wi) => (*wi).clone(),
-        None => WorkItem::not_found(),
-    };
-    return item;
 }
