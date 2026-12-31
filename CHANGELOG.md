@@ -1,3 +1,6 @@
+## 0.4.0
+- Breaking: Burstq screen w. CFS scheduler
+
 ## 0.3.0
 - Refactor task + details -> brief + burst queue state shows brief
 
