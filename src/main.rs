@@ -3,6 +3,7 @@ use color_eyre::eyre::WrapErr;
 mod burst;
 mod edit;
 mod events;
+mod focus;
 mod model;
 mod overview;
 mod random;

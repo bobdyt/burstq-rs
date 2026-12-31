@@ -1,5 +1,6 @@
 use crate::burst::render_burst_page;
 use crate::edit::render_edit_page;
+use crate::focus::render_focus_page;
 use crate::model::{Pages, UIState};
 use crate::overview::render_overview;
 
@@ -38,6 +39,9 @@ pub fn main_view(ui: &mut UIState, frame: &mut Frame) {
             }
             Pages::Burst(burst_state) => {
                 render_burst_page(frame, main, burst_state)
+            }
+            Pages::Focus(focus_state) => {
+                render_focus_page(frame, main, focus_state);
             }
         }
     }

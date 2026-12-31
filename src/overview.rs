@@ -13,9 +13,8 @@ use ratatui::widgets::Padding;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::{Row, Table, TableState};
 use ratatui_textarea::TextArea;
-use std::collections::HashSet;
 
-use crate::model::{OverviewPageState, WorkItem, WorkItemState};
+use crate::model::{OverviewPageState, Scheduler};
 
 pub fn render_overview(
     frame: &mut Frame,
@@ -38,10 +37,6 @@ pub fn render_overview(
             return wi.tags.contains(&selected_tag);
         })
         .for_each(|wi| {
-            let burst_symbol = match wi.state {
-                WorkItemState::Burst => "x".to_string(),
-                _ => "".to_string(),
-            };
             let lines =
                 wi.brief.split("\n").map(String::from).collect::<Vec<String>>();
             let head = lines[0].clone();
@@ -49,16 +44,21 @@ pub fn render_overview(
                 wi.wid.clone(),
                 head.clone(),
                 wi.tags.clone(),
-                burst_symbol.clone(),
+                format!("{:?}", wi.state),
             ]));
-            if burst_symbol == "x".to_string() {
-                bq_rows.push(Row::new([
-                    wi.wid.clone(),
-                    head.clone(),
-                    wi.tags.clone(),
-                ]))
-            }
         });
+
+    let bq = Scheduler::get_sorted_bq(&state.wq.clone());
+    bq.into_iter().for_each(|wi| {
+        let lines =
+            wi.brief.split("\n").map(String::from).collect::<Vec<String>>();
+        let head = lines[0].clone();
+        let order = match wi.order {
+            Some(n) => format!("{:?}", n),
+            None => "".to_string(),
+        };
+        bq_rows.push(Row::new([wi.wid.clone(), head, wi.tags.clone(), order]));
+    });
 
     let mut verticals = Vec::new();
     verticals.push(Constraint::Percentage(if state.preview_bq {
@@ -112,7 +112,7 @@ pub fn render_overview(
             }
         }
         let line = Line::from(spans);
-        let mut paragraph = Paragraph::new(line).block(
+        let paragraph = Paragraph::new(line).block(
             Block::bordered().title(" Tags ").padding(Padding::horizontal(1)),
         );
         frame.render_widget(&paragraph, vlayout[2]);
@@ -121,13 +121,14 @@ pub fn render_overview(
     if state.preview_bq {
         let mut bq_table_state = TableState::default();
 
-        let bq_header = Row::new(["ID", "Task", "Tags"])
+        let bq_header = Row::new(["ID", "Task", "Tags", "Order"])
             .style(Style::new().bold())
             .bottom_margin(1);
 
         let bq_widths = [
             Constraint::Percentage(10),
             Constraint::Percentage(30),
+            Constraint::Percentage(50),
             Constraint::Percentage(10),
         ];
 
@@ -150,7 +151,7 @@ pub fn render_overview(
     let mut wq_table_state = TableState::default();
     wq_table_state.select(state.wq_table_idx);
 
-    let wq_header = Row::new(["ID", "Task", "Tags", "Burst"])
+    let wq_header = Row::new(["ID", "Task", "Tags", "State"])
         .style(Style::new().bold())
         .bottom_margin(1);
 
