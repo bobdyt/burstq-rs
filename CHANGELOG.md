@@ -1,3 +1,6 @@
+### 0.5.1
+- Show tags on burst preview + fix preview bug
+
 ## 0.5.0
 - Implement analytics screen
 
