@@ -24,11 +24,11 @@ pub fn render_overview(
     let mut wq_rows: Vec<Row> = Vec::new();
     let mut bq_rows = Vec::new();
     let tags = state.get_tags();
+    let items = state.get_items();
 
-    state
-        .wq
-        .borrow()
-        .iter()
+    items
+        .clone()
+        .into_iter()
         .filter(|wi| {
             let mut selected_tag = "".to_string();
             if state.show_tag_nav && tags.len() > 0 {
@@ -43,8 +43,8 @@ pub fn render_overview(
             if wi.state != WorkItemState::Completed {
                 wq_rows.push(Row::new([
                     wi.wid.clone(),
-                    head.clone(),
                     wi.tags.clone(),
+                    head.clone(),
                     format!("{:?}", wi.state),
                 ]));
             }
@@ -59,7 +59,7 @@ pub fn render_overview(
             Some(n) => format!("{:?}", n),
             None => "".to_string(),
         };
-        bq_rows.push(Row::new([wi.wid.clone(), head, wi.tags.clone(), order]));
+        bq_rows.push(Row::new([wi.wid.clone(), wi.tags.clone(), head, order]));
     });
 
     let mut verticals = Vec::new();
@@ -76,10 +76,9 @@ pub fn render_overview(
     let vlayout = Layout::vertical(verticals).split(main);
 
     if state.show_brief {
-        let wq = state.wq.borrow();
         if let Some(idx) = state.wq_table_idx {
-            if wq.len() > 0 {
-                let wi = wq[idx].clone();
+            if items.len() > 0 {
+                let wi = items[idx].clone();
                 let mut brief = TextArea::from(
                     vec![
                         wi.brief.lines().map(String::from).collect::<Vec<_>>(),
@@ -123,7 +122,7 @@ pub fn render_overview(
     if state.preview_bq {
         let mut bq_table_state = TableState::default();
 
-        let bq_header = Row::new(["ID", "Task", "Tags", "Order"])
+        let bq_header = Row::new(["ID", "Tags", "Task", "Order"])
             .style(Style::new().bold())
             .bottom_margin(1);
 
@@ -153,7 +152,7 @@ pub fn render_overview(
     let mut wq_table_state = TableState::default();
     wq_table_state.select(state.wq_table_idx);
 
-    let wq_header = Row::new(["ID", "Task", "Tags", "State"])
+    let wq_header = Row::new(["ID", "Tags", "Task", "State"])
         .style(Style::new().bold())
         .bottom_margin(1);
 

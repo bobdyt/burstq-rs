@@ -368,6 +368,7 @@ impl Model {
                     table_idx: Some(0),
                     wq: self.wq.clone(),
                     brief: TextArea::new(vec![]),
+                    tags: "".to_string(),
                 }));
             }
             StateChanges::UpdateBQ => {
@@ -438,7 +439,7 @@ impl Model {
                     wq: self.wq.clone(),
                     wq_table_idx: Some(0),
                     show_brief: false,
-                    preview_bq: true,
+                    preview_bq: false,
                     show_tag_nav: false,
                     tag_nav_idx: 0,
                 }));
@@ -611,9 +612,24 @@ impl OverviewPageState {
         None
     }
 
+    pub fn get_items(&self) -> Vec<WorkItem> {
+        let items = self
+            .wq
+            .borrow()
+            .clone()
+            .into_iter()
+            .filter(|wi| {
+                wi.state == WorkItemState::Ready
+                    || wi.state == WorkItemState::Not
+                    || wi.state == WorkItemState::Hold
+            })
+            .collect::<Vec<_>>();
+        return items;
+    }
+
     fn move_selection_down(&mut self) -> Option<Vec<StateChanges>> {
         if let Some(n) = self.wq_table_idx {
-            let wq = self.wq.borrow();
+            let wq = self.get_items();
             let n_items = wq.len();
             if n < n_items - 1 {
                 self.wq_table_idx = Some(n + 1)
@@ -658,9 +674,7 @@ impl OverviewPageState {
 
     pub fn get_tags(&self) -> Vec<String> {
         let mut tags: Vec<_> = self
-            .wq
-            .borrow()
-            .clone()
+            .get_items()
             .into_iter()
             .filter(|wi| wi.tags != "".to_string())
             .collect::<Vec<_>>()
@@ -709,9 +723,10 @@ impl OverviewPageState {
         Some(vec![StateChanges::NewWorkItem(tag.to_string())])
     }
 
-    fn yield_delete_item(&self) -> Option<Vec<StateChanges>> {
+    fn yield_delete_item(&mut self) -> Option<Vec<StateChanges>> {
         match self.get_selected_item() {
             Some(wi) => {
+                self.reset_wq_selection();
                 return Some(vec![
                     StateChanges::DeleteWorkItem(wi.wid.clone()),
                     StateChanges::UpdateBQ,
@@ -722,9 +737,10 @@ impl OverviewPageState {
         }
     }
 
-    fn yield_complete_item(&self) -> Option<Vec<StateChanges>> {
+    fn yield_complete_item(&mut self) -> Option<Vec<StateChanges>> {
         match self.get_selected_item() {
             Some(wi) => {
+                self.reset_wq_selection();
                 return Some(vec![
                     StateChanges::CompleteWorkItem(wi.wid.clone()),
                     StateChanges::UpdateBQ,
@@ -737,7 +753,7 @@ impl OverviewPageState {
 
     fn get_selected_item(&self) -> Option<WorkItem> {
         if let Some(idx) = self.wq_table_idx {
-            let wq = self.wq.borrow();
+            let wq = self.get_items();
             if idx < wq.len() {
                 let item = wq[idx].clone();
                 return Some(item);
@@ -838,6 +854,7 @@ pub struct BurstPageState {
     pub table_idx: Option<usize>,
     pub wq: WorkQueue,
     pub brief: TextArea<'static>,
+    pub tags: String,
 }
 
 impl BurstPageState {
@@ -878,6 +895,7 @@ impl BurstPageState {
         };
         if let Some(wi) = self.get_selected_item() {
             self.brief = TextArea::new(wi.brief_lines());
+            self.tags = wi.tags.clone();
         }
         None
     }
@@ -890,6 +908,7 @@ impl BurstPageState {
         };
         if let Some(wi) = self.get_selected_item() {
             self.brief = TextArea::new(wi.brief_lines());
+            self.tags = wi.tags.clone();
         }
         None
     }
@@ -1055,15 +1074,16 @@ impl AnalyticsPageState {
         key: event::KeyEvent,
     ) -> Option<Vec<StateChanges>> {
         match key.code {
+            KeyCode::Char('a') => Some(vec![StateChanges::GoBack]),
             KeyCode::Char('j') => self.move_selection_down(),
             KeyCode::Char('k') => self.move_selection_up(),
-            KeyCode::Char('s') => self.yield_flip_burst_or_pending(),
-            KeyCode::Char('e') => self.yield_edit_item(),
-            KeyCode::Char('n') => self.yield_new_item(),
+            //KeyCode::Char('s') => self.yield_flip_burst_or_pending(),
+            //KeyCode::Char('e') => self.yield_edit_item(),
+            //KeyCode::Char('n') => self.yield_new_item(),
             KeyCode::Char('d') => self.yield_delete_item(),
             //KeyCode::Enter => Some(vec![StateChanges::EnterBurstMode]),
             KeyCode::Char('p') => self.toggle_show_brief(),
-            KeyCode::Char('b') => self.toggle_preview_bq(),
+            //KeyCode::Char('b') => self.toggle_preview_bq(),
             KeyCode::Char('t') => self.toggle_tag_nav(),
             KeyCode::Char('h') => self.decr_tag_nav_idx(),
             KeyCode::Char('l') => self.incr_tag_nav_idx(),
@@ -1085,14 +1105,20 @@ impl AnalyticsPageState {
         None
     }
 
-    fn toggle_preview_bq(&mut self) -> Option<Vec<StateChanges>> {
-        self.preview_bq = !self.preview_bq;
-        None
+    pub fn get_items(&self) -> Vec<WorkItem> {
+        let completed = self
+            .wq
+            .borrow()
+            .clone()
+            .into_iter()
+            .filter(|wi| wi.state == WorkItemState::Completed)
+            .collect::<Vec<_>>();
+        return completed;
     }
 
     fn move_selection_down(&mut self) -> Option<Vec<StateChanges>> {
         if let Some(n) = self.wq_table_idx {
-            let wq = self.wq.borrow();
+            let wq = self.get_items();
             let n_items = wq.len();
             if n < n_items - 1 {
                 self.wq_table_idx = Some(n + 1)
@@ -1137,8 +1163,7 @@ impl AnalyticsPageState {
 
     pub fn get_tags(&self) -> Vec<String> {
         let mut tags: Vec<_> = self
-            .wq
-            .borrow()
+            .get_items()
             .clone()
             .into_iter()
             .filter(|wi| wi.tags != "".to_string())
@@ -1157,40 +1182,10 @@ impl AnalyticsPageState {
         return tags;
     }
 
-    fn yield_flip_burst_or_pending(&self) -> Option<Vec<StateChanges>> {
+    fn yield_delete_item(&mut self) -> Option<Vec<StateChanges>> {
         match self.get_selected_item() {
             Some(wi) => {
-                return Some(vec![
-                    StateChanges::FlipWorkItemStateReadyOrHold(wi.wid.clone()),
-                    StateChanges::UpdateBQ,
-                    StateChanges::Save,
-                ]);
-            }
-            None => return None,
-        }
-    }
-
-    fn yield_edit_item(&self) -> Option<Vec<StateChanges>> {
-        match self.get_selected_item() {
-            Some(wi) => {
-                return Some(vec![StateChanges::EditWorkItem(wi.clone())]);
-            }
-            None => return None,
-        }
-    }
-
-    fn yield_new_item(&self) -> Option<Vec<StateChanges>> {
-        let tags = self.get_tags();
-        let mut tag = "".to_string();
-        if tags.len() > 0 && self.show_tag_nav {
-            tag = tags[self.tag_nav_idx].clone();
-        }
-        Some(vec![StateChanges::NewWorkItem(tag.to_string())])
-    }
-
-    fn yield_delete_item(&self) -> Option<Vec<StateChanges>> {
-        match self.get_selected_item() {
-            Some(wi) => {
+                self.reset_wq_selection();
                 return Some(vec![
                     StateChanges::DeleteWorkItem(wi.wid.clone()),
                     StateChanges::UpdateBQ,
@@ -1201,9 +1196,9 @@ impl AnalyticsPageState {
         }
     }
 
-    fn get_selected_item(&self) -> Option<WorkItem> {
+    fn get_selected_item(&mut self) -> Option<WorkItem> {
         if let Some(idx) = self.wq_table_idx {
-            let wq = self.wq.borrow();
+            let wq = self.get_items();
             if idx < wq.len() {
                 let item = wq[idx].clone();
                 return Some(item);

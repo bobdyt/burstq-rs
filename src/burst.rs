@@ -23,7 +23,7 @@ pub fn render_burst_page(
     let mut table_state = TableState::default();
     table_state.select(state.table_idx);
 
-    let header = Row::new(["ID", "Task", "State"])
+    let header = Row::new(["Tags", "Task", "State"])
         .style(Style::new().bold())
         .bottom_margin(1);
 
@@ -34,7 +34,11 @@ pub fn render_burst_page(
             let lines =
                 wi.brief.split("\n").map(String::from).collect::<Vec<String>>();
             let head = lines[0].clone();
-            return Row::new([wi.wid.clone(), head, format!("{:?}", wi.state)]);
+            return Row::new([
+                wi.tags.clone(),
+                head,
+                format!("{:?}", wi.state),
+            ]);
         })
         .collect::<Vec<_>>();
 
@@ -57,8 +61,8 @@ pub fn render_burst_page(
     let wi_area = layout[1];
 
     let widths = [
-        Constraint::Percentage(10),
-        Constraint::Percentage(70),
+        Constraint::Percentage(20),
+        Constraint::Percentage(60),
         Constraint::Percentage(10),
     ];
     let table = Table::new(bq_rows, widths)
@@ -72,7 +76,12 @@ pub fn render_burst_page(
     frame.render_stateful_widget(table, table_area, &mut table_state);
 
     state.brief.set_block(
-        Block::bordered().title(" Brief ").padding(Padding::horizontal(1)),
+        Block::bordered()
+            .title(format!(" Brief | {} ", state.tags))
+            .padding(Padding::uniform(1)),
     );
+
+    state.brief.set_cursor_style(Style::default());
+    state.brief.set_cursor_line_style(Style::default());
     frame.render_widget(&state.brief, wi_area);
 }

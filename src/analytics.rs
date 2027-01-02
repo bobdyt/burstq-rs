@@ -24,11 +24,11 @@ pub fn render_analytics(
     let mut wq_rows: Vec<Row> = Vec::new();
     let mut bq_rows = Vec::new();
     let tags = state.get_tags();
+    let items = state.get_items();
 
-    state
-        .wq
-        .borrow()
-        .iter()
+    items
+        .into_iter()
+        .clone()
         .filter(|wi| {
             let mut selected_tag = "".to_string();
             if state.show_tag_nav && tags.len() > 0 {
@@ -43,8 +43,8 @@ pub fn render_analytics(
             if wi.state == WorkItemState::Completed {
                 wq_rows.push(Row::new([
                     wi.wid.clone(),
-                    head.clone(),
                     wi.tags.clone(),
+                    head.clone(),
                     format!("{:?}", wi.state),
                 ]));
             }
@@ -76,7 +76,7 @@ pub fn render_analytics(
     let vlayout = Layout::vertical(verticals).split(main);
 
     if state.show_brief {
-        let wq = state.wq.borrow();
+        let wq = state.get_items();
         if let Some(idx) = state.wq_table_idx {
             if wq.len() > 0 {
                 let wi = wq[idx].clone();
@@ -123,7 +123,7 @@ pub fn render_analytics(
     if state.preview_bq {
         let mut bq_table_state = TableState::default();
 
-        let bq_header = Row::new(["ID", "Task", "Tags", "Order"])
+        let bq_header = Row::new(["ID", "Tags", "Task", "Order"])
             .style(Style::new().bold())
             .bottom_margin(1);
 
