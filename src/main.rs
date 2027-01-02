@@ -1,5 +1,6 @@
 use color_eyre::eyre::WrapErr;
 
+mod analytics;
 mod burst;
 mod edit;
 mod events;

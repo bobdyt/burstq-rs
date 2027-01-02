@@ -14,7 +14,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::widgets::{Row, Table, TableState};
 use ratatui_textarea::TextArea;
 
-use crate::model::{OverviewPageState, Scheduler};
+use crate::model::{OverviewPageState, Scheduler, WorkItemState};
 
 pub fn render_overview(
     frame: &mut Frame,
@@ -40,12 +40,14 @@ pub fn render_overview(
             let lines =
                 wi.brief.split("\n").map(String::from).collect::<Vec<String>>();
             let head = lines[0].clone();
-            wq_rows.push(Row::new([
-                wi.wid.clone(),
-                head.clone(),
-                wi.tags.clone(),
-                format!("{:?}", wi.state),
-            ]));
+            if wi.state != WorkItemState::Completed {
+                wq_rows.push(Row::new([
+                    wi.wid.clone(),
+                    head.clone(),
+                    wi.tags.clone(),
+                    format!("{:?}", wi.state),
+                ]));
+            }
         });
 
     let bq = Scheduler::get_sorted_bq(&state.wq.clone());

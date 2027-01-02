@@ -38,11 +38,9 @@ impl WorkItemEvent {
         Self::spawn(WorkItemEventType::Created)
     }
 
-    /* TODO: use for completing items
     fn completed() -> WorkItemEvent {
         Self::spawn(WorkItemEventType::Completed)
     }
-    */
 
     fn focus_started() -> WorkItemEvent {
         Self::spawn(WorkItemEventType::FocusStarted)
@@ -56,7 +54,7 @@ impl WorkItemEvent {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub enum WorkItemEventType {
     Created,
-    //Completed,
+    Completed,
     FocusStarted,
     FocusStopped,
 }
@@ -137,7 +135,10 @@ impl Scheduler {
         bq.sort_by_key(|wi| wi.order);
         let filtered = bq
             .into_iter()
-            .filter(|wi| wi.state != WorkItemState::Not)
+            .filter(|wi| {
+                wi.state == WorkItemState::Hold
+                    || wi.state == WorkItemState::Ready
+            })
             .collect::<Vec<_>>();
         return filtered;
     }
@@ -348,6 +349,17 @@ impl Model {
                 new_events.push(StateChanges::UpdateBQ);
                 new_events.push(StateChanges::Save);
             }
+            StateChanges::CompleteWorkItem(wid) => {
+                let mut wq = self.wq.borrow_mut();
+                wq.iter_mut().for_each(|wi| {
+                    if wi.wid == wid {
+                        wi.state = WorkItemState::Completed;
+                        wi.hist.push(WorkItemEvent::completed());
+                    }
+                });
+                new_events.push(StateChanges::UpdateBQ);
+                new_events.push(StateChanges::Save);
+            }
             StateChanges::DeleteWorkItem(wid) => {
                 self.wq.borrow_mut().retain(|wi| wi.wid != wid);
             }
@@ -421,6 +433,16 @@ impl Model {
                     new_events.push(StateChanges::FocusStarted(wid));
                 }
             }
+            StateChanges::GoToAnalytics => {
+                self.ui.goto_page(Pages::Analytics(AnalyticsPageState {
+                    wq: self.wq.clone(),
+                    wq_table_idx: Some(0),
+                    show_brief: false,
+                    preview_bq: true,
+                    show_tag_nav: false,
+                    tag_nav_idx: 0,
+                }));
+            }
         });
         if new_events.len() == 0 {
             return None;
@@ -464,6 +486,7 @@ pub enum StateChanges {
     EditWorkItem(WorkItem),
     UpdateWorkItem(WorkItemUpdate),
     DeleteWorkItem(String),
+    CompleteWorkItem(String),
     Terminate,
     Save,
     GoBack,
@@ -474,6 +497,7 @@ pub enum StateChanges {
     FocusNext,
     FlipReadyHold(String),
     FlipAllHoldReady,
+    GoToAnalytics,
 }
 
 #[derive(Debug, Clone)]
@@ -482,6 +506,7 @@ pub enum Pages {
     Edit(EditPageState),
     Burst(BurstPageState),
     Focus(FocusPageState),
+    Analytics(AnalyticsPageState),
 }
 
 pub struct UIState {
@@ -524,6 +549,9 @@ impl UIState {
                 Pages::Focus(state) => {
                     return state.handle_key(event);
                 }
+                Pages::Analytics(state) => {
+                    return state.handle_key(event);
+                }
             }
         };
         None
@@ -546,12 +574,14 @@ impl OverviewPageState {
         key: event::KeyEvent,
     ) -> Option<Vec<StateChanges>> {
         match key.code {
+            KeyCode::Char('a') => Some(vec![StateChanges::GoToAnalytics]),
             KeyCode::Char('j') => self.move_selection_down(),
             KeyCode::Char('k') => self.move_selection_up(),
             KeyCode::Char('s') => self.yield_flip_burst_or_pending(),
             KeyCode::Char('e') => self.yield_edit_item(),
             KeyCode::Char('n') => self.yield_new_item(),
             KeyCode::Char('d') => self.yield_delete_item(),
+            KeyCode::Char('x') => self.yield_complete_item(),
             KeyCode::Enter => Some(vec![StateChanges::EnterBurstMode]),
             KeyCode::Char('p') => self.toggle_show_brief(),
             KeyCode::Char('b') => self.toggle_preview_bq(),
@@ -684,6 +714,19 @@ impl OverviewPageState {
             Some(wi) => {
                 return Some(vec![
                     StateChanges::DeleteWorkItem(wi.wid.clone()),
+                    StateChanges::UpdateBQ,
+                    StateChanges::Save,
+                ]);
+            }
+            None => return None,
+        }
+    }
+
+    fn yield_complete_item(&self) -> Option<Vec<StateChanges>> {
+        match self.get_selected_item() {
+            Some(wi) => {
+                return Some(vec![
+                    StateChanges::CompleteWorkItem(wi.wid.clone()),
                     StateChanges::UpdateBQ,
                     StateChanges::Save,
                 ]);
@@ -993,5 +1036,179 @@ impl FocusPageState {
                 },
             },
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct AnalyticsPageState {
+    pub wq_table_idx: Option<usize>,
+    pub wq: WorkQueue,
+    pub show_brief: bool,
+    pub preview_bq: bool,
+    pub show_tag_nav: bool,
+    pub tag_nav_idx: usize,
+}
+
+impl AnalyticsPageState {
+    pub fn handle_key(
+        &mut self,
+        key: event::KeyEvent,
+    ) -> Option<Vec<StateChanges>> {
+        match key.code {
+            KeyCode::Char('j') => self.move_selection_down(),
+            KeyCode::Char('k') => self.move_selection_up(),
+            KeyCode::Char('s') => self.yield_flip_burst_or_pending(),
+            KeyCode::Char('e') => self.yield_edit_item(),
+            KeyCode::Char('n') => self.yield_new_item(),
+            KeyCode::Char('d') => self.yield_delete_item(),
+            //KeyCode::Enter => Some(vec![StateChanges::EnterBurstMode]),
+            KeyCode::Char('p') => self.toggle_show_brief(),
+            KeyCode::Char('b') => self.toggle_preview_bq(),
+            KeyCode::Char('t') => self.toggle_tag_nav(),
+            KeyCode::Char('h') => self.decr_tag_nav_idx(),
+            KeyCode::Char('l') => self.incr_tag_nav_idx(),
+            KeyCode::Esc => Some(vec![StateChanges::GoBack]),
+            _ => None,
+        }
+    }
+
+    fn toggle_tag_nav(&mut self) -> Option<Vec<StateChanges>> {
+        self.show_tag_nav = !self.show_tag_nav;
+        if self.show_tag_nav {
+            self.tag_nav_idx = 0;
+        }
+        None
+    }
+
+    fn toggle_show_brief(&mut self) -> Option<Vec<StateChanges>> {
+        self.show_brief = !self.show_brief;
+        None
+    }
+
+    fn toggle_preview_bq(&mut self) -> Option<Vec<StateChanges>> {
+        self.preview_bq = !self.preview_bq;
+        None
+    }
+
+    fn move_selection_down(&mut self) -> Option<Vec<StateChanges>> {
+        if let Some(n) = self.wq_table_idx {
+            let wq = self.wq.borrow();
+            let n_items = wq.len();
+            if n < n_items - 1 {
+                self.wq_table_idx = Some(n + 1)
+            }
+        };
+        None
+    }
+
+    fn move_selection_up(&mut self) -> Option<Vec<StateChanges>> {
+        if let Some(n) = self.wq_table_idx {
+            if n != 0 {
+                self.wq_table_idx = Some(n - 1)
+            }
+        };
+        None
+    }
+
+    fn reset_wq_selection(&mut self) -> Option<Vec<StateChanges>> {
+        if let Some(_) = self.wq_table_idx {
+            self.wq_table_idx = Some(0)
+        };
+        None
+    }
+
+    fn decr_tag_nav_idx(&mut self) -> Option<Vec<StateChanges>> {
+        if self.tag_nav_idx != 0 {
+            self.tag_nav_idx -= 1;
+        } else {
+            self.tag_nav_idx = self.get_tags().len() - 1;
+        }
+        self.reset_wq_selection()
+    }
+
+    fn incr_tag_nav_idx(&mut self) -> Option<Vec<StateChanges>> {
+        if self.tag_nav_idx == self.get_tags().len() - 1 {
+            self.tag_nav_idx = 0;
+        } else {
+            self.tag_nav_idx += 1;
+        }
+        self.reset_wq_selection()
+    }
+
+    pub fn get_tags(&self) -> Vec<String> {
+        let mut tags: Vec<_> = self
+            .wq
+            .borrow()
+            .clone()
+            .into_iter()
+            .filter(|wi| wi.tags != "".to_string())
+            .collect::<Vec<_>>()
+            .into_iter()
+            .flat_map(|wi| {
+                wi.tags
+                    .split(",")
+                    .map(|tag| tag.trim().to_owned())
+                    .collect::<Vec<String>>()
+            })
+            .collect::<HashSet<String>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        tags.sort();
+        return tags;
+    }
+
+    fn yield_flip_burst_or_pending(&self) -> Option<Vec<StateChanges>> {
+        match self.get_selected_item() {
+            Some(wi) => {
+                return Some(vec![
+                    StateChanges::FlipWorkItemStateReadyOrHold(wi.wid.clone()),
+                    StateChanges::UpdateBQ,
+                    StateChanges::Save,
+                ]);
+            }
+            None => return None,
+        }
+    }
+
+    fn yield_edit_item(&self) -> Option<Vec<StateChanges>> {
+        match self.get_selected_item() {
+            Some(wi) => {
+                return Some(vec![StateChanges::EditWorkItem(wi.clone())]);
+            }
+            None => return None,
+        }
+    }
+
+    fn yield_new_item(&self) -> Option<Vec<StateChanges>> {
+        let tags = self.get_tags();
+        let mut tag = "".to_string();
+        if tags.len() > 0 && self.show_tag_nav {
+            tag = tags[self.tag_nav_idx].clone();
+        }
+        Some(vec![StateChanges::NewWorkItem(tag.to_string())])
+    }
+
+    fn yield_delete_item(&self) -> Option<Vec<StateChanges>> {
+        match self.get_selected_item() {
+            Some(wi) => {
+                return Some(vec![
+                    StateChanges::DeleteWorkItem(wi.wid.clone()),
+                    StateChanges::UpdateBQ,
+                    StateChanges::Save,
+                ]);
+            }
+            None => return None,
+        }
+    }
+
+    fn get_selected_item(&self) -> Option<WorkItem> {
+        if let Some(idx) = self.wq_table_idx {
+            let wq = self.wq.borrow();
+            if idx < wq.len() {
+                let item = wq[idx].clone();
+                return Some(item);
+            }
+        }
+        None
     }
 }
