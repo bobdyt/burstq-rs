@@ -1,3 +1,4 @@
+use crate::analytics::render_analytics;
 use crate::burst::render_burst_page;
 use crate::edit::render_edit_page;
 use crate::focus::render_focus_page;
@@ -42,6 +43,9 @@ pub fn main_view(ui: &mut UIState, frame: &mut Frame) {
             }
             Pages::Focus(focus_state) => {
                 render_focus_page(frame, main, focus_state);
+            }
+            Pages::Analytics(analytics_state) => {
+                render_analytics(frame, main, analytics_state);
             }
         }
     }
