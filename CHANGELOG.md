@@ -1,3 +1,6 @@
+## 0.5.0
+- Implement analytics screen
+
 ## 0.4.0
 - Breaking: Burstq screen w. CFS scheduler
 
